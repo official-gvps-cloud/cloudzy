@@ -1,0 +1,271 @@
+/*
+ * Cloudzy 1.0 — client-area behaviour.
+ * Rail collapse (with cookie persistence applied pre-paint by the layout),
+ * the mobile drawer, the topbar-layout mobile panel, dropdowns, the dark
+ * toggle, the impersonation height and one submit guard. The pages work
+ * without this file.
+ */
+(function () {
+    'use strict';
+
+    /* The layout prints this file once (the studio hook only adds it on the
+       standalone auth pages, which never load the client layout); keep the
+       guard anyway so a double print can never double-bind. */
+    if (window.__cloudzyThemeBooted) { return; }
+    window.__cloudzyThemeBooted = true;
+
+    var root = document.documentElement;
+    var COOKIE = 'cloudzy_sidebar';
+
+    function readCookie(name) {
+        var match = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/([.*+?^${}()|[\]\\])/g, '\\$1') + '=([^;]*)'));
+        return match ? decodeURIComponent(match[1]) : null;
+    }
+    function writeCookie(name, value) {
+        document.cookie = name + '=' + encodeURIComponent(value) + ';path=/;max-age=31536000;SameSite=Lax';
+    }
+    function clearCookie(name) {
+        document.cookie = name + '=;path=/;max-age=0;SameSite=Lax';
+    }
+
+    /* ── Rail collapse (sidebar layout) ─────────────────────────────────── */
+
+    // Dual mode is an icon rail + contextual column: the primary rail is
+    // always the slim icon rail (the context column carries the labels), so a
+    // stale expanded state or the collapse button must not widen it. Read
+    // live: the Style Builder preview can switch modes without a reload.
+    var isDualMode = function () { return root.getAttribute('data-cz-mode') === 'dual'; };
+    if (isDualMode()) {
+        root.setAttribute('data-cz-rail-state', 'collapsed');
+    }
+    var collapsed = root.getAttribute('data-cz-rail-state') === 'collapsed';
+
+    function syncRailButtons() {
+        document.querySelectorAll('[data-cz-collapse]').forEach(function (button) {
+            if (isDualMode()) {
+                // No rail collapse in dual mode; hide the control entirely.
+                button.style.display = 'none';
+                return;
+            }
+            button.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            button.setAttribute('title', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+            button.setAttribute('aria-label', button.getAttribute('title'));
+        });
+    }
+
+    document.querySelectorAll('[data-cz-collapse]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            if (isDualMode()) { return; }
+            collapsed = !collapsed;
+            root.setAttribute('data-cz-rail-state', collapsed ? 'collapsed' : 'expanded');
+            if (collapsed) { writeCookie(COOKIE, 'collapsed'); } else { clearCookie(COOKIE); }
+            syncRailButtons();
+        });
+    });
+    syncRailButtons();
+
+    /* ── Mobile drawer (sidebar layout) ─────────────────────────────────── */
+
+    var drawerOpen = false;
+    var sidebar = document.querySelector('.cz-sidebar');
+    var menuButtons = document.querySelectorAll('[data-cz-menu]');
+    var mobileQuery = window.matchMedia('(max-width: 1023px)');
+
+    function syncDrawerA11y() {
+        if (!sidebar) { return; }
+        if (mobileQuery.matches) {
+            sidebar.setAttribute('aria-hidden', drawerOpen ? 'false' : 'true');
+            if ('inert' in sidebar) { sidebar.inert = !drawerOpen; }
+        } else {
+            sidebar.removeAttribute('aria-hidden');
+            if ('inert' in sidebar) { sidebar.inert = false; }
+        }
+    }
+
+    function setDrawer(open, moveFocus) {
+        drawerOpen = !!open;
+        root.setAttribute('data-cz-drawer', drawerOpen ? 'open' : 'closed');
+        menuButtons.forEach(function (button) {
+            button.setAttribute('aria-expanded', drawerOpen ? 'true' : 'false');
+        });
+        syncDrawerA11y();
+        if (drawerOpen && moveFocus && sidebar) {
+            var first = sidebar.querySelector('a, button');
+            if (first) { first.focus({ preventScroll: true }); }
+        }
+    }
+
+    menuButtons.forEach(function (button) {
+        button.addEventListener('click', function () { setDrawer(!drawerOpen, true); });
+    });
+    document.querySelectorAll('[data-cz-drawer-close], .cz-overlay').forEach(function (el) {
+        el.addEventListener('click', function () { setDrawer(false, false); });
+    });
+    if (sidebar) {
+        sidebar.addEventListener('click', function (event) {
+            if (mobileQuery.matches && event.target.closest('a')) { setDrawer(false, false); }
+        });
+    }
+    window.addEventListener('pageshow', function () { setDrawer(false, false); });
+    window.addEventListener('resize', function () {
+        if (!mobileQuery.matches) { setDrawer(false, false); }
+        else { syncDrawerA11y(); }
+    });
+    mobileQuery.addEventListener('change', function () { setDrawer(false, false); });
+    setDrawer(false, false);
+
+    /* ── Mobile panel (topbar layout) ───────────────────────────────────── */
+
+    var navDrawerButton = document.querySelector('[data-cz-navdrawer]');
+    var navDrawerOpen = false;
+
+    function setNavDrawer(open) {
+        navDrawerOpen = !!open;
+        root.setAttribute('data-cz-navdrawer', navDrawerOpen ? 'open' : 'closed');
+        if (navDrawerButton) { navDrawerButton.setAttribute('aria-expanded', navDrawerOpen ? 'true' : 'false'); }
+    }
+    if (navDrawerButton) {
+        navDrawerButton.addEventListener('click', function () { setNavDrawer(!navDrawerOpen); });
+        document.addEventListener('click', function (event) {
+            if (navDrawerOpen && !event.target.closest('.cz-navbar')) { setNavDrawer(false); }
+        });
+    }
+
+    /* ── Dropdowns ──────────────────────────────────────────────────────── */
+
+    function closeAllDropdowns(except) {
+        document.querySelectorAll('.pn-nav-item.open').forEach(function (item) {
+            if (item === except) { return; }
+            item.classList.remove('open');
+            var trigger = item.querySelector('[data-cz-dropdown]');
+            if (trigger) { trigger.setAttribute('aria-expanded', 'false'); }
+        });
+        document.querySelectorAll('.cz-navbar__item.open').forEach(function (item) {
+            if (item === except) { return; }
+            item.classList.remove('open');
+            var trigger = item.querySelector('[data-cz-navdrop]');
+            if (trigger) { trigger.setAttribute('aria-expanded', 'false'); }
+        });
+    }
+
+    document.querySelectorAll('[data-cz-dropdown]').forEach(function (trigger) {
+        trigger.addEventListener('click', function (event) {
+            event.preventDefault();
+            event.stopPropagation();
+            var item = trigger.closest('.pn-nav-item');
+            var wasOpen = item.classList.contains('open');
+            closeAllDropdowns();
+            item.classList.toggle('open', !wasOpen);
+            trigger.setAttribute('aria-expanded', wasOpen ? 'false' : 'true');
+        });
+    });
+    document.querySelectorAll('[data-cz-navdrop]').forEach(function (trigger) {
+        trigger.addEventListener('click', function (event) {
+            event.preventDefault();
+            var item = trigger.closest('.cz-navbar__item');
+            var wasOpen = item.classList.contains('open');
+            closeAllDropdowns();
+            item.classList.toggle('open', !wasOpen);
+            trigger.setAttribute('aria-expanded', wasOpen ? 'false' : 'true');
+        });
+    });
+    document.addEventListener('click', function (event) {
+        // Clicks inside a dropdown trigger/menu are handled by their own
+        // stopPropagation listeners; only close for genuine outside presses.
+        if (event.target.closest('.pn-nav-item') || event.target.closest('.cz-navbar__item')) {
+            return;
+        }
+        closeAllDropdowns();
+    });
+
+    /* ── Dark mode: server renders data-theme from the cookie; this keeps
+          icon, aria state and cookie in step with every toggle. ────────── */
+
+    function syncDark() {
+        var dark = root.getAttribute('data-theme') === 'dark';
+        var label = dark ? 'Switch to light mode' : 'Switch to dark mode';
+        document.querySelectorAll('[data-cz-dark]').forEach(function (button) {
+            button.setAttribute('aria-pressed', dark ? 'true' : 'false');
+            button.setAttribute('aria-label', label);
+            button.setAttribute('title', label);
+            var sun = button.querySelector('[data-cz-dark-icon="light"]');
+            var moon = button.querySelector('[data-cz-dark-icon="dark"]');
+            if (sun) { sun.style.display = dark ? '' : 'none'; }
+            if (moon) { moon.style.display = dark ? 'none' : ''; }
+        });
+    }
+    document.querySelectorAll('[data-cz-dark]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+            root.setAttribute('data-theme', next);
+            writeCookie('pnlcs_theme', next);
+            syncDark();
+        });
+    });
+    syncDark();
+
+    /* ── Sidebar accordions: one open group at a time ───────────────────── */
+
+    document.querySelectorAll('.cz-nav__group').forEach(function (group) {
+        group.addEventListener('toggle', function () {
+            if (!group.open) { return; }
+            document.querySelectorAll('.cz-nav__group[open]').forEach(function (other) {
+                if (other !== group) { other.open = false; }
+            });
+        });
+    });
+
+    /* ── Dual rail: group icons are links, not dead toggles ─────────────── */
+
+    // The icon-only rail never shows a group's submenu, so clicking its icon
+    // must go somewhere: navigate to the group's landing page (data-cz-href)
+    // instead of toggling a hidden <details>. The labeled drawer on small
+    // screens keeps the normal accordion behaviour.
+    document.querySelectorAll('.cz-nav__group').forEach(function (group) {
+        var summary = group.querySelector('summary');
+        var href = group.getAttribute('data-cz-href');
+        if (!summary || !href) { return; }
+        summary.addEventListener('click', function (event) {
+            if (!isDualMode() || !window.matchMedia('(min-width: 1024px)').matches) { return; }
+            event.preventDefault();
+            if (window.location.href.split('#')[0] !== href) { window.location.href = href; }
+        });
+    });
+
+    /* ── Impersonation banner: measure so the sticky bars can sit below it ─ */
+
+    var banner = document.querySelector('.cz-impersonation');
+    if (banner) {
+        var measureBanner = function () {
+            root.style.setProperty('--cz-impersonation-h', Math.round(banner.getBoundingClientRect().height) + 'px');
+        };
+        measureBanner();
+        window.addEventListener('resize', measureBanner);
+        if ('ResizeObserver' in window) { new ResizeObserver(measureBanner).observe(banner); }
+    }
+
+    /* ── One submit guard for every form; restored after five seconds so a
+          validation bounce never leaves the button dead. ───────────────── */
+
+    document.addEventListener('submit', function (event) {
+        var form = event.target;
+        if (!form || form.tagName !== 'FORM') { return; }
+        var button = form.querySelector('button[type="submit"], input[type="submit"]');
+        if (!button || button.disabled) { return; }
+        button.disabled = true;
+        button.classList.add('submitting');
+        window.setTimeout(function () {
+            button.disabled = false;
+            button.classList.remove('submitting');
+        }, 5000);
+    }, true);
+
+    /* ── Escape closes overlays ─────────────────────────────────────────── */
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape') { return; }
+        if (drawerOpen) { setDrawer(false, false); }
+        if (navDrawerOpen) { setNavDrawer(false); }
+        closeAllDropdowns();
+    });
+})();
