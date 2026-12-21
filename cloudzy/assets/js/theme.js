@@ -48,7 +48,7 @@
                 return;
             }
             button.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-            button.setAttribute('title', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+            button.setAttribute('title', collapsed ? button.dataset.expandLabel : button.dataset.collapseLabel);
             button.setAttribute('aria-label', button.getAttribute('title'));
         });
     }
@@ -67,9 +67,23 @@
     /* ── Mobile drawer (sidebar layout) ─────────────────────────────────── */
 
     var drawerOpen = false;
+    var drawerTrigger = null;
     var sidebar = document.querySelector('.cz-sidebar');
     var menuButtons = document.querySelectorAll('[data-cz-menu]');
     var mobileQuery = window.matchMedia('(max-width: 1023px)');
+
+    // Recompute on every Tab: accordions and dropdowns change the tab order.
+    function tabStops(panel) {
+        return Array.from(panel.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]')).filter(function (el) {
+            return el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') &&
+                el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
+        });
+    }
+
+    function focusFirst(panel) {
+        var first = tabStops(panel)[0];
+        if (first) { first.focus({ preventScroll: true }); }
+    }
 
     function syncDrawerA11y() {
         if (!sidebar) { return; }
@@ -82,47 +96,50 @@
         }
     }
 
-    function setDrawer(open, moveFocus) {
+    function setDrawer(open, trigger) {
+        if (!sidebar) { return; }
+        if (open) { drawerTrigger = trigger; }
         drawerOpen = !!open;
         root.setAttribute('data-cz-drawer', drawerOpen ? 'open' : 'closed');
         menuButtons.forEach(function (button) {
             button.setAttribute('aria-expanded', drawerOpen ? 'true' : 'false');
         });
-        syncDrawerA11y();
-        if (drawerOpen && moveFocus && sidebar) {
-            var first = sidebar.querySelector('a, button');
-            if (first) { first.focus({ preventScroll: true }); }
+        if (!drawerOpen && drawerTrigger) {
+            if (mobileQuery.matches) { drawerTrigger.focus({ preventScroll: true }); }
+            drawerTrigger = null;
         }
+        syncDrawerA11y();
+        if (drawerOpen) { focusFirst(sidebar); }
     }
 
     menuButtons.forEach(function (button) {
-        button.addEventListener('click', function () { setDrawer(!drawerOpen, true); });
+        button.addEventListener('click', function () { setDrawer(!drawerOpen, button); });
     });
     document.querySelectorAll('[data-cz-drawer-close], .cz-overlay').forEach(function (el) {
-        el.addEventListener('click', function () { setDrawer(false, false); });
+        el.addEventListener('click', function () { setDrawer(false); });
     });
     if (sidebar) {
         sidebar.addEventListener('click', function (event) {
-            if (mobileQuery.matches && event.target.closest('a')) { setDrawer(false, false); }
+            if (mobileQuery.matches && event.target.closest('a')) { setDrawer(false); }
         });
     }
-    window.addEventListener('pageshow', function () { setDrawer(false, false); });
-    window.addEventListener('resize', function () {
-        if (!mobileQuery.matches) { setDrawer(false, false); }
-        else { syncDrawerA11y(); }
-    });
-    mobileQuery.addEventListener('change', function () { setDrawer(false, false); });
-    setDrawer(false, false);
+    setDrawer(false);
 
     /* ── Mobile panel (topbar layout) ───────────────────────────────────── */
 
     var navDrawerButton = document.querySelector('[data-cz-navdrawer]');
+    var navPanel = document.getElementById('cz-navbar-links');
     var navDrawerOpen = false;
 
     function setNavDrawer(open) {
+        if (!navDrawerButton || !navPanel) { return; }
+        var returnFocus = navDrawerOpen && !open && mobileQuery.matches &&
+            (navPanel.contains(document.activeElement) || document.activeElement === document.body);
         navDrawerOpen = !!open;
         root.setAttribute('data-cz-navdrawer', navDrawerOpen ? 'open' : 'closed');
-        if (navDrawerButton) { navDrawerButton.setAttribute('aria-expanded', navDrawerOpen ? 'true' : 'false'); }
+        navDrawerButton.setAttribute('aria-expanded', navDrawerOpen ? 'true' : 'false');
+        if (navDrawerOpen) { focusFirst(navPanel); }
+        if (returnFocus) { navDrawerButton.focus({ preventScroll: true }); }
     }
     if (navDrawerButton) {
         navDrawerButton.addEventListener('click', function () { setNavDrawer(!navDrawerOpen); });
@@ -131,42 +148,108 @@
         });
     }
 
-    /* ── Dropdowns ──────────────────────────────────────────────────────── */
+    function resetDrawers() {
+        setDrawer(false);
+        setNavDrawer(false);
+    }
+    window.addEventListener('pageshow', resetDrawers);
+    mobileQuery.addEventListener('change', resetDrawers);
 
-    function closeAllDropdowns(except) {
-        document.querySelectorAll('.pn-nav-item.open').forEach(function (item) {
-            if (item === except) { return; }
-            item.classList.remove('open');
-            var trigger = item.querySelector('[data-cz-dropdown]');
-            if (trigger) { trigger.setAttribute('aria-expanded', 'false'); }
+    document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Tab' || !mobileQuery.matches || (!drawerOpen && !navDrawerOpen)) { return; }
+        var stops = tabStops(drawerOpen ? sidebar : navPanel);
+        if (navDrawerOpen) { stops.push(navDrawerButton); }
+        var index = stops.indexOf(document.activeElement);
+        // Navbar actions between the panel and its burger are outside the cycle.
+        event.preventDefault();
+        if (!stops.length) { return; }
+        var next = event.shiftKey ? (index <= 0 ? stops.length - 1 : index - 1) : (index + 1) % stops.length;
+        stops[next].focus();
+    });
+
+    /* ── Dropdowns ──────────────────────────────────────────────────────── */
+    // Every managed dropdown registers here with its trigger, panel and owning
+    // item (.pn-nav-item for account menus, .cz-navbar__item for the topbar
+    // layout). CSS opens these from .open, :hover or :focus-within; when a
+    // menu is dismissed while its item is hovered or focused (Escape or a
+    // second click), add is-hover-suppressed so :hover / :focus-within do not
+    // immediately reopen it. The flag stays until those interactions leave,
+    // or an explicit re-open clears it.
+
+    var dropdowns = [];
+
+    function registerDropdown(trigger, itemSelector, panelSelector) {
+        var item = trigger.closest(itemSelector);
+        if (!item) { return; }
+        var panel = item.querySelector(panelSelector);
+        if (!panel) { return; }
+        var state = { item: item, trigger: trigger, panel: panel, hovered: false, focused: false };
+        item.addEventListener('pointerenter', function () {
+            state.hovered = true;
+            if (!state.focused) { item.classList.remove('is-hover-suppressed'); }
         });
-        document.querySelectorAll('.cz-navbar__item.open').forEach(function (item) {
-            if (item === except) { return; }
-            item.classList.remove('open');
-            var trigger = item.querySelector('[data-cz-navdrop]');
-            if (trigger) { trigger.setAttribute('aria-expanded', 'false'); }
+        item.addEventListener('pointerleave', function () {
+            state.hovered = false;
+            if (!state.focused) { item.classList.remove('is-hover-suppressed'); }
+        });
+        item.addEventListener('focusin', function () {
+            state.focused = true;
+        });
+        item.addEventListener('focusout', function (event) {
+            if (item.contains(event.relatedTarget)) { return; }
+            state.focused = false;
+            if (!state.hovered) { item.classList.remove('is-hover-suppressed'); }
+        });
+        dropdowns.push(state);
+    }
+
+    function findByItem(item) {
+        for (var i = 0; i < dropdowns.length; i++) {
+            if (dropdowns[i].item === item) { return dropdowns[i]; }
+        }
+        return null;
+    }
+
+    function setDropdown(state, open) {
+        if (!state) { return; }
+        state.item.classList.toggle('open', !!open);
+        state.trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (open) { state.item.classList.remove('is-hover-suppressed'); }
+    }
+
+    function suppressActive(state) {
+        if (state && (state.hovered || state.focused)) { state.item.classList.add('is-hover-suppressed'); }
+    }
+
+    function closeAllDropdowns() {
+        dropdowns.forEach(function (state) {
+            setDropdown(state, false);
         });
     }
 
     document.querySelectorAll('[data-cz-dropdown]').forEach(function (trigger) {
+        registerDropdown(trigger, '.pn-nav-item', '.pn-dropdown');
         trigger.addEventListener('click', function (event) {
             event.preventDefault();
             event.stopPropagation();
             var item = trigger.closest('.pn-nav-item');
+            var state = findByItem(item);
             var wasOpen = item.classList.contains('open');
             closeAllDropdowns();
-            item.classList.toggle('open', !wasOpen);
-            trigger.setAttribute('aria-expanded', wasOpen ? 'false' : 'true');
+            setDropdown(state, !wasOpen);
+            if (wasOpen) { suppressActive(state); }
         });
     });
     document.querySelectorAll('[data-cz-navdrop]').forEach(function (trigger) {
+        registerDropdown(trigger, '.cz-navbar__item', '.cz-navbar__menu');
         trigger.addEventListener('click', function (event) {
             event.preventDefault();
             var item = trigger.closest('.cz-navbar__item');
+            var state = findByItem(item);
             var wasOpen = item.classList.contains('open');
             closeAllDropdowns();
-            item.classList.toggle('open', !wasOpen);
-            trigger.setAttribute('aria-expanded', wasOpen ? 'false' : 'true');
+            setDropdown(state, !wasOpen);
+            if (wasOpen) { suppressActive(state); }
         });
     });
     document.addEventListener('click', function (event) {
@@ -183,11 +266,9 @@
 
     function syncDark() {
         var dark = root.getAttribute('data-theme') === 'dark';
-        var label = dark ? 'Switch to light mode' : 'Switch to dark mode';
+        // Keep Blade's translated toggle name stable; aria-pressed conveys state.
         document.querySelectorAll('[data-cz-dark]').forEach(function (button) {
             button.setAttribute('aria-pressed', dark ? 'true' : 'false');
-            button.setAttribute('aria-label', label);
-            button.setAttribute('title', label);
             var sun = button.querySelector('[data-cz-dark-icon="light"]');
             var moon = button.querySelector('[data-cz-dark-icon="dark"]');
             if (sun) { sun.style.display = dark ? '' : 'none'; }
@@ -260,12 +341,24 @@
         }, 5000);
     }, true);
 
-    /* ── Escape closes overlays ─────────────────────────────────────────── */
+    /* ── Escape closes overlays and returns focus to a dismissed trigger ── */
 
     document.addEventListener('keydown', function (event) {
         if (event.key !== 'Escape') { return; }
-        if (drawerOpen) { setDrawer(false, false); }
+        if (drawerOpen) { setDrawer(false); }
         if (navDrawerOpen) { setNavDrawer(false); }
-        closeAllDropdowns();
+        var focused = false;
+        dropdowns.forEach(function (state) {
+            var wasOpen = state.item.classList.contains('open');
+            if (!wasOpen && !state.hovered && !state.focused) { return; }
+            setDropdown(state, false);
+            // Keep a hover- or focus-open menu closed while its interaction
+            // remains inside the item.
+            suppressActive(state);
+            if (!focused) {
+                state.trigger.focus({ preventScroll: true });
+                focused = true;
+            }
+        });
     });
 })();

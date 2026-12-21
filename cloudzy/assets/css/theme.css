@@ -157,6 +157,30 @@ html[data-cz-side="right"][data-cz-rail="on"][data-cz-rail-state="collapsed"] .c
 .cz-sidebar { grid-area: sidebar; }
 .cz-main { grid-area: main; min-width: 0; display: flex; flex-direction: column; min-height: 100vh; }
 
+/* Skip-to-content: visually hidden until focused, then a high-contrast
+   pill above everything else. Shared by the public welcome page and the
+   client shell (theme.js is not needed for it to work). */
+.cz-skip-link {
+    position: absolute;
+    left: 16px;
+    top: -100%;
+    z-index: 300;
+    padding: 10px 16px;
+    border-radius: var(--cz-radius-sm);
+    background: var(--cz-primary-deep);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+    box-shadow: var(--cz-shadow-lg);
+    transition: top .15s ease;
+}
+.cz-skip-link:focus {
+    top: 16px;
+    outline: 3px solid var(--cz-primary);
+    outline-offset: 2px;
+}
+
 /* ── Dual sidebar mode: icon/label rail + contextual section column ───────
    The context partial only renders when layout.mode === 'dual'; the shell
    carries data-cz-shell-mode. Three grid areas: sidebar | context | main. */
@@ -397,6 +421,10 @@ html[data-cz-side="right"] .cz-sidebar {
 .cz-sidebar__actions .pn-dropdown::before { content: none; }
 .cz-sidebar__actions .pn-nav-item.open .pn-dropdown,
 .cz-sidebar__actions .pn-nav-item:hover .pn-dropdown { display: block; }
+/* A dropdown dismissed while the pointer stays over the item (Escape or a
+   second click) must not reopen through :hover; theme.js sets
+   is-hover-suppressed until the pointer leaves or the user reopens. */
+.cz-sidebar__actions .pn-nav-item.is-hover-suppressed:hover .pn-dropdown { display: none; }
 .cz-sidebar__actions .pn-dropdown a {
     display: flex;
     align-items: center;
@@ -423,8 +451,18 @@ html[data-cz-side="right"] .cz-sidebar {
    it over the content without shifting the page grid. */
 html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-sidebar { padding-inline: 10px; }
 html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-sidebar__brand { justify-content: center; padding-inline: 0; }
-html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-sidebar__brand-text,
-html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-nav__label,
+/* Keep icon-only links and summaries named, including the permanent dual rail. */
+@media (min-width: 1024px) {
+    html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-sidebar:not(:hover, :focus-within) :is(.cz-sidebar__brand-text, .cz-nav__label),
+    html[data-cz-mode="dual"] .cz-sidebar :is(.cz-sidebar__brand-text, .cz-nav__label) {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+}
 html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-nav__chev,
 html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-nav__sub,
 html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-sidebar__user-name,
@@ -445,10 +483,6 @@ html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-sidebar__actions { j
         width: var(--cz-sidebar-w);
         box-shadow: var(--cz-shadow-lg);
     }
-    html[data-cz-rail="on"][data-cz-rail-state="collapsed"]:not([data-cz-mode="dual"]) .cz-sidebar:hover .cz-sidebar__brand-text,
-    html[data-cz-rail="on"][data-cz-rail-state="collapsed"]:not([data-cz-mode="dual"]) .cz-sidebar:focus-within .cz-sidebar__brand-text,
-    html[data-cz-rail="on"][data-cz-rail-state="collapsed"]:not([data-cz-mode="dual"]) .cz-sidebar:hover .cz-nav__label,
-    html[data-cz-rail="on"][data-cz-rail-state="collapsed"]:not([data-cz-mode="dual"]) .cz-sidebar:focus-within .cz-nav__label,
     html[data-cz-rail="on"][data-cz-rail-state="collapsed"]:not([data-cz-mode="dual"]) .cz-sidebar:hover .cz-nav__chev,
     html[data-cz-rail="on"][data-cz-rail-state="collapsed"]:not([data-cz-mode="dual"]) .cz-sidebar:hover .cz-sidebar__user-name,
     html[data-cz-rail="on"][data-cz-rail-state="collapsed"]:not([data-cz-mode="dual"]) .cz-sidebar:hover .cz-sidebar__actions select,
@@ -635,6 +669,11 @@ html[data-cz-rail="off"] .cz-collapse-btn { display: none; }
     .cz-topbar__actions .pn-nav-item.open:hover .pn-dropdown,
     .cz-topbar__actions .pn-nav-item:hover:focus-within .pn-dropdown { display: block; }
 }
+/* Same dismissal guard for the topbar account menu: suppression wins over
+   both :hover and :focus-within (focus return after Escape keeps the trigger
+   inside the wrapper, which would otherwise hold the menu open). */
+.cz-topbar__actions .pn-nav-item.is-hover-suppressed:hover .pn-dropdown,
+.cz-topbar__actions .pn-nav-item.is-hover-suppressed:focus-within .pn-dropdown { display: none; }
 .cz-topbar__actions .pn-dropdown a,
 .cz-topbar__actions .pn-dropdown button {
     display: flex;
@@ -740,6 +779,13 @@ html[data-cz-nav="topbar"] .cz-topbar { position: static; min-height: 0; border-
 }
 .cz-navbar__item:hover .cz-navbar__menu,
 .cz-navbar__item.open .cz-navbar__menu { display: block; }
+/* Same dismissal guard for the topbar-layout navbar menus. Scoped to the
+   desktop layout: below 1024px the menus are inline panels inside the mobile
+   drawer, where hover suppression must never hide them. */
+@media (min-width: 1024px) {
+    .cz-navbar__item.is-hover-suppressed:hover .cz-navbar__menu,
+    .cz-navbar__item.is-hover-suppressed:focus-within .cz-navbar__menu { display: none; }
+}
 .cz-navbar__menu a {
     display: block;
     padding: 8px 12px;
@@ -776,6 +822,19 @@ html[data-cz-nav="topbar"] .cz-topbar { position: static; min-height: 0; border-
 .cz-navbar__auth:hover { color: var(--cz-primary-deep); }
 .cz-navbar__auth--primary { background: var(--cz-primary); color: #fff; }
 .cz-navbar__auth--primary:hover { background: var(--cz-primary-deep); color: #fff; }
+
+/* Keyboard focus rings for the client navigation surfaces: solid and
+   token-coloured so they stay visible on both schemes, matching the public
+   navigation ring style. */
+.cz-nav__link:focus-visible,
+.cz-navbar__link:focus-visible,
+.cz-topbar__action:focus-visible,
+.cz-context__link:focus-visible,
+.cz-navbar__avatar:focus-visible,
+.cz-sidebar__user:focus-visible {
+    outline: 2px solid var(--cz-primary);
+    outline-offset: 2px;
+}
 .cz-navbar__burger {
     display: none;
     border: 1px solid var(--cz-line);
@@ -1203,8 +1262,8 @@ body.cz-client {
 .cz-client .btn-outline:hover, .cz-client .btn-secondary:hover { border-color: var(--cz-primary); color: var(--cz-primary-deep); background: var(--cz-card); }
 .cz-client .btn-danger { background: var(--cz-danger); border-color: var(--cz-danger); }
 .cz-client .btn-danger:hover { filter: brightness(.92); background: var(--cz-danger); }
-.cz-client .btn-accent { background: var(--cz-accent); border-color: var(--cz-accent); color: #fff; }
-.cz-client .btn-accent:hover { background: var(--cz-accent-deep); border-color: var(--cz-accent-deep); }
+.cz-client .btn-accent { background: var(--cz-accent); border-color: var(--cz-accent); color: #111827; }
+.cz-client .btn-accent:hover { background: var(--cz-accent-deep); border-color: var(--cz-accent-deep); color: #111827; }
 
 .cz-client .form-control, .cz-client input.form-control, .cz-client select.form-control, .cz-client textarea.form-control,
 .cz-client .pn-input {
@@ -1687,8 +1746,6 @@ html[data-theme="dark"][data-cz-auth="1"] body .alert {
     html[data-cz-drawer="open"] .cz-overlay { display: block; }
     html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-sidebar { width: min(86vw, 300px); padding-inline: 14px; }
     html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-sidebar__brand { justify-content: flex-start; padding-inline: 8px 12px; }
-    html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-sidebar__brand-text,
-    html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-nav__label,
     html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-nav__chev,
     html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-nav__sub,
     html[data-cz-rail="on"][data-cz-rail-state="collapsed"] .cz-sidebar__user-name,
@@ -1793,6 +1850,10 @@ html[data-cz-decoration="noise"] body {
 @media (prefers-reduced-motion: reduce) {
     .cz-sidebar, .cz-navbar__links { transition: none !important; }
     .cz-nav__chev { transition: none !important; }
+    .cz-nav__link, .cz-navbar__link, .cz-topbar__action, .cz-context__link,
+    .cz-skip-link { transition: none !important; }
+    .cz-topbar__actions .pn-dropdown, .cz-navbar__menu,
+    .cz-context, .cz-context__group { transition: none !important; animation: none !important; }
 }
 
 @media print {
